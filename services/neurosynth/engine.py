@@ -37,17 +37,16 @@ class RenderResult:
 
 
 def _choose_providers() -> List[str]:
-    if hasattr(ort, "preload_dlls"):
+    available = ort.get_available_providers()
+    if "CUDAExecutionProvider" in available and hasattr(ort, "preload_dlls"):
         try:
             ort.preload_dlls()
         except Exception:
             pass
-    available = ort.get_available_providers()
     providers: List[str] = []
-    if "CUDAExecutionProvider" in available:
-        providers.append("CUDAExecutionProvider")
-    if "CPUExecutionProvider" in available:
-        providers.append("CPUExecutionProvider")
+    for preferred in ("CUDAExecutionProvider", "DmlExecutionProvider", "CPUExecutionProvider"):
+        if preferred in available:
+            providers.append(preferred)
     return providers or available
 
 

@@ -119,15 +119,20 @@ _JA_DECOMPOSITION = {
     "cl": ["q"],
 }
 
+from .paths import resolve_nltk_data_dirs
+
 _G2P_INSTANCE = None
 
 
 def _ensure_nltk_data_path() -> None:
-    venv_nltk = Path(__file__).resolve().parent / ".venv" / "nltk_data"
-    if venv_nltk.is_dir():
-        existing = os.environ.get("NLTK_DATA", "")
-        paths = [str(venv_nltk)] + ([existing] if existing else [])
-        os.environ["NLTK_DATA"] = os.pathsep.join(paths)
+    nltk_dirs = [str(p) for p in resolve_nltk_data_dirs()]
+    if nltk_dirs:
+        existing = [p for p in os.environ.get("NLTK_DATA", "").split(os.pathsep) if p]
+        merged: List[str] = []
+        for entry in nltk_dirs + existing:
+            if entry not in merged:
+                merged.append(entry)
+        os.environ["NLTK_DATA"] = os.pathsep.join(merged)
 
 
 def _get_g2p():

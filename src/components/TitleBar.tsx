@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Play, Square, ShieldAlert, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Play, ShieldAlert, Sparkles, Square, Volume2, VolumeX } from 'lucide-react';
 import { audioSafetyChain, type AudioMetrics } from '../audio/safetyChain';
+import type { VisualPreset } from '../neuro/actions';
 
 interface TitleBarProps {
   sketchTitle: string;
@@ -8,11 +9,15 @@ interface TitleBarProps {
   isPlaying: boolean;
   volume: number;
   isMuted: boolean;
+  visualPreset: VisualPreset;
+  stageMode: boolean;
   onPlay: () => void;
   onStop: () => void;
   onPanicMute: () => void;
   onVolumeChange: (value: number) => void;
   onToggleMute: () => void;
+  onCyclePreset: () => void;
+  onToggleStageMode: () => void;
 }
 
 export function TitleBar({
@@ -21,11 +26,15 @@ export function TitleBar({
   isPlaying,
   volume,
   isMuted,
+  visualPreset,
+  stageMode,
   onPlay,
   onStop,
   onPanicMute,
   onVolumeChange,
   onToggleMute,
+  onCyclePreset,
+  onToggleStageMode,
 }: TitleBarProps) {
   const [metrics, setMetrics] = useState<AudioMetrics>(() => audioSafetyChain.getMetrics());
 
@@ -84,6 +93,26 @@ export function TitleBar({
         >
           <ShieldAlert size={14} />
           PANIC MUTE
+        </button>
+
+        <button
+          type="button"
+          className="ns-btn"
+          onClick={onCyclePreset}
+          title="Cycle Visualizer Preset"
+        >
+          <Sparkles size={13} />
+          {visualPreset.toUpperCase()}
+        </button>
+
+        <button
+          type="button"
+          className={`ns-btn ${stageMode ? 'ns-btn-play' : ''}`}
+          onClick={onToggleStageMode}
+          title="OBS Stage Mode (Ctrl+Shift+V)"
+        >
+          <Maximize2 size={13} />
+          Stage
         </button>
       </div>
 

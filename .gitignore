@@ -1,8 +1,12 @@
 node_modules/
 dist/
+build/
+release/
 models/
 services/neurosynth/.venv/
 services/neurosynth/cache/
 services/neurosynth/__pycache__/
+*.egg-info/
+.pytest_cache/
 *.pyc
 .DS_Store

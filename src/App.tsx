@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Maximize2, Sparkles } from 'lucide-react';
 import { soundMap } from '@strudel/webaudio';
 import { audioSafetyChain } from './audio/safetyChain';
 import { ActivitySidebar, type SidebarTab } from './components/ActivitySidebar';
 import { AudioArmOverlay } from './components/AudioArmOverlay';
 import { EditorPane } from './components/EditorPane';
 import { OutputPanel, type OutputTab } from './components/OutputPanel';
+import { StageOverlay, type ActionToast } from './components/StageOverlay';
 import { StatusBar } from './components/StatusBar';
 import { TitleBar } from './components/TitleBar';
+import { VisualizerCanvas } from './components/VisualizerCanvas';
 import {
   buildInitialNeuroContext,
   buildStudioStateText,
   createStudioActions,
+  type VisualAccentColor,
   type VisualConfig,
+  type VisualPreset,
 } from './neuro/actions';
 import {
   NeuroSdkClient,
@@ -32,29 +37,92 @@ import {
   type StudioLogEntry,
 } from './strudel/engine';
 import type { LayerBlock } from './strudel/layerManager';
-import { checkNeuroSynthHealth, renderVocalPhrase } from './strudel/neuroSynthClient';
+import {
+  checkNeuroSynthHealth,
+  renderVocalPhrase,
+  triggerModelDownload,
+  type NeuroSynthHealth,
+} from './strudel/neuroSynthClient';
 import { STARTER_PATTERNS, type StarterPattern } from './strudel/starterPatterns';
 import type { MusicalTelemetry } from './strudel/telemetry';
+
+const PRESET_ORDER: VisualPreset[] = ['cyber', 'orbital', 'ribbon', 'minimal'];
+const ACCENT_CHIPS: Array<{ id: VisualAccentColor; label: string; hex: string }> = [
+  { id: 'magenta', label: 'Magenta', hex: '#ff2e97' },
+  { id: 'cyan', label: 'Cyan', hex: '#00f5d4' },
+  { id: 'gold', label: 'Gold', hex: '#ffb703' },
+  { id: 'violet', label: 'Violet', hex: '#a855f7' },
+];
+
+function parseInitialStageOptions(): {
+  stageMode: boolean;
+  codeVisible: boolean;
+  hudVisible: boolean;
+  preset: VisualPreset;
+  accentColor: VisualAccentColor;
+} {
+  if (typeof window === 'undefined') {
+    return {
+      stageMode: false,
+      codeVisible: true,
+      hudVisible: true,
+      preset: 'cyber',
+      accentColor: 'magenta',
+    };
+  }
+  const q = new URLSearchParams(window.location.search);
+  const stageFlag = q.get('stage');
+  const codeFlag = q.get('code');
+  const hudFlag = q.get('hud');
+  const rawPreset = q.get('preset');
+  const rawAccent = q.get('accent');
+
+  const preset: VisualPreset = PRESET_ORDER.includes(rawPreset as VisualPreset)
+    ? (rawPreset as VisualPreset)
+    : 'cyber';
+  const accentColor: VisualAccentColor = ACCENT_CHIPS.some((a) => a.id === rawAccent)
+    ? (rawAccent as VisualAccentColor)
+    : 'magenta';
+
+  return {
+    stageMode: stageFlag === '1' || stageFlag === 'true',
+    codeVisible: codeFlag !== '0' && codeFlag !== 'false',
+    hudVisible: hudFlag !== '0' && hudFlag !== 'false',
+    preset,
+    accentColor,
+  };
+}
 
 function formatClockTime(): string {
   return new Date().toLocaleTimeString('en-US', { hour12: false });
 }
 
 export function App() {
+  const [initialStage] = useState(parseInitialStageOptions);
+
   const editorHostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<StrudelStudioEngine | null>(null);
   const neuroClientRef = useRef<NeuroSdkClient | null>(null);
   const presetStoreRef = useRef<StudioPresetStore>(new StudioPresetStore());
   const nextLogIdRef = useRef(1);
+  const nextToastIdRef = useRef(1);
+  const toastTimersRef = useRef<Set<number>>(new Set());
 
   const [activePattern, setActivePattern] = useState<StarterPattern>(STARTER_PATTERNS[0]);
-  const [visuals, setVisualsState] = useState<VisualConfig>({
+  const [visuals, setVisualsState] = useState<VisualConfig>(() => ({
     title: STARTER_PATTERNS[0].title,
-    preset: 'cyber',
-    accentColor: 'magenta',
-  });
+    preset: initialStage.preset,
+    accentColor: initialStage.accentColor,
+  }));
   const visualsRef = useRef<VisualConfig>(visuals);
   visualsRef.current = visuals;
+
+  const [stageMode, setStageMode] = useState(initialStage.stageMode);
+  const [stageCodeVisible, setStageCodeVisible] = useState(initialStage.codeVisible);
+  const [stageHudVisible, setStageHudVisible] = useState(initialStage.hudVisible);
+  const [visualizerDeckOpen, setVisualizerDeckOpen] = useState(true);
+  const [impulseNonce, setImpulseNonce] = useState(0);
+  const [actionToasts, setActionToasts] = useState<ActionToast[]>([]);
 
   const [engineState, setEngineState] = useState<EngineStateSnapshot>({
     started: false,
@@ -100,7 +168,8 @@ export function App() {
   const [traffic, setTraffic] = useState<SdkTrafficEntry[]>([]);
   const [lastNeuroAction, setLastNeuroAction] = useState<ActionExecutedEvent | null>(null);
   const [registeredActionNames, setRegisteredActionNames] = useState<string[]>([]);
-  const [vocalsReady, setVocalsReady] = useState(false);
+  const [vocalHealth, setVocalHealth] = useState<NeuroSynthHealth | null>(null);
+  const vocalsReady = Boolean(vocalHealth && (vocalHealth.models_ready ?? vocalHealth.status === 'ok'));
 
   const appendLog = useCallback((level: LogLevel, source: string, message: string) => {
     const entry: StudioLogEntry = {
@@ -159,10 +228,29 @@ export function App() {
       },
       onActionExecuted: (ev) => {
         setLastNeuroAction(ev);
+        setImpulseNonce((n) => n + 1);
+        const toastId = nextToastIdRef.current++;
+        const firstLine = ev.message.split('\n')[0];
+        setActionToasts((prev) => [
+          ...prev.slice(-2),
+          {
+            id: toastId,
+            name: ev.name,
+            summary: firstLine.length > 96 ? `${firstLine.slice(0, 93)}...` : firstLine,
+            success: ev.success,
+            source: ev.source,
+            createdAt: Date.now(),
+          },
+        ]);
+        const timer = window.setTimeout(() => {
+          toastTimersRef.current.delete(timer);
+          setActionToasts((prev) => prev.filter((t) => t.id !== toastId));
+        }, 5500);
+        toastTimersRef.current.add(timer);
         appendLog(
           ev.success ? 'success' : 'warning',
           ev.source === 'neuro' ? 'neuro' : 'mock',
-          `${ev.name}: ${ev.message.split('\n')[0]}`,
+          `${ev.name}: ${firstLine}`,
         );
       },
       onConnected: () => {
@@ -196,7 +284,9 @@ export function App() {
       },
       renderVocalPhrase: async (req) => {
         const res = await renderVocalPhrase(req);
-        setVocalsReady(true);
+        void checkNeuroSynthHealth(2000).then((h) => {
+          if (h) setVocalHealth(h);
+        });
         appendLog(
           'success',
           'neurosynth',
@@ -216,20 +306,26 @@ export function App() {
     }
 
     let cancelled = false;
+    let healthTimer = 0;
     const pollVocalsHealth = async () => {
       const health = await checkNeuroSynthHealth(2000);
-      if (!cancelled) {
-        setVocalsReady(Boolean(health));
-      }
+      if (cancelled) return;
+      setVocalHealth(health);
+      const dlState = health?.download?.state;
+      const nextDelay = dlState === 'downloading' || dlState === 'extracting' ? 1500 : 15000;
+      healthTimer = window.setTimeout(() => {
+        void pollVocalsHealth();
+      }, nextDelay);
     };
     void pollVocalsHealth();
-    const healthTimer = window.setInterval(() => {
-      void pollVocalsHealth();
-    }, 15000);
 
     return () => {
       cancelled = true;
-      window.clearInterval(healthTimer);
+      window.clearTimeout(healthTimer);
+      for (const t of toastTimersRef.current) {
+        window.clearTimeout(t);
+      }
+      toastTimersRef.current.clear();
       client.disconnect();
       if (neuroClientRef.current === client) {
         neuroClientRef.current = null;
@@ -378,22 +474,83 @@ export function App() {
     [appendLog],
   );
 
+  const handleUpdateVisuals = useCallback((update: Partial<VisualConfig>) => {
+    setVisualsState((prev) => {
+      const next = { ...prev, ...update };
+      visualsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleCyclePreset = useCallback(() => {
+    setVisualsState((prev) => {
+      const idx = PRESET_ORDER.indexOf(prev.preset);
+      const nextPreset = PRESET_ORDER[(idx + 1) % PRESET_ORDER.length];
+      const next = { ...prev, preset: nextPreset };
+      visualsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleToggleStageMode = useCallback(() => {
+    setStageMode((s) => !s);
+  }, []);
+
+  const handleDownloadVocalModels = useCallback(() => {
+    appendLog('info', 'neurosynth', 'Starting NeuroSynth + PC-NSF-HiFiGAN model download (~275 MB)...');
+    void triggerModelDownload().then(async (dl) => {
+      if (!dl) {
+        appendLog('error', 'neurosynth', 'Failed to trigger vocal model download.');
+        return;
+      }
+      const nextHealth = await checkNeuroSynthHealth(2000);
+      if (nextHealth) {
+        setVocalHealth(nextHealth);
+      }
+    });
+  }, [appendLog]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault();
+        setStageMode((s) => !s);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const showArmOverlay = audioState !== 'running' && !overlayDismissed;
   const displayBpm = telemetry?.bpm ?? activePattern.bpm;
 
+  const workbenchClasses = [
+    'ns-workbench',
+    `accent-${visuals.accentColor}`,
+    engineState.started ? 'is-playing' : '',
+    stageMode ? 'is-stage-mode' : '',
+    stageMode && !stageCodeVisible ? 'is-stage-code-hidden' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className={`ns-workbench accent-${visuals.accentColor} ${engineState.started ? 'is-playing' : ''}`}>
+    <div className={workbenchClasses}>
       <TitleBar
         sketchTitle={visuals.title}
         sketchBpm={displayBpm}
         isPlaying={engineState.started}
         volume={volume}
         isMuted={isMuted}
+        visualPreset={visuals.preset}
+        stageMode={stageMode}
         onPlay={handleEvaluate}
         onStop={handleStop}
         onPanicMute={handlePanicMute}
         onVolumeChange={handleVolumeChange}
         onToggleMute={handleToggleMute}
+        onCyclePreset={handleCyclePreset}
+        onToggleStageMode={handleToggleStageMode}
       />
 
       <div className="ns-body">
@@ -430,6 +587,101 @@ export function App() {
         />
 
         <main className="ns-main-column">
+          <div
+            className={`ns-visualizer-shell ${!stageMode && !visualizerDeckOpen ? 'is-collapsed' : ''}`}
+          >
+            <VisualizerCanvas
+              preset={visuals.preset}
+              accentColor={visuals.accentColor}
+              isPlaying={engineState.started}
+              bpm={displayBpm}
+              layers={layers}
+              telemetry={telemetry}
+              impulseNonce={impulseNonce}
+              collapsed={!stageMode && !visualizerDeckOpen}
+            />
+
+            {!stageMode && (
+              <div className="ns-viz-deck-bar">
+                <div className="ns-viz-deck-left">
+                  <span className="ns-viz-deck-badge">
+                    <Sparkles size={11} />
+                    STAGE FX
+                  </span>
+                  <div className="ns-viz-pills">
+                    {PRESET_ORDER.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        className={`ns-viz-pill ${visuals.preset === p ? 'is-active' : ''}`}
+                        onClick={() => handleUpdateVisuals({ preset: p })}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="ns-viz-accents">
+                    {ACCENT_CHIPS.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        className={`ns-accent-dot-btn ${visuals.accentColor === a.id ? 'is-active' : ''}`}
+                        style={{ '--dot-color': a.hex } as React.CSSProperties}
+                        onClick={() => handleUpdateVisuals({ accentColor: a.id })}
+                        title={`Accent: ${a.label}`}
+                        aria-label={`Accent ${a.label}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="ns-viz-deck-right">
+                  <button
+                    type="button"
+                    className="ns-viz-pill"
+                    onClick={handleToggleStageMode}
+                    title="Enter Fullscreen OBS Stage Mode (Ctrl+Shift+V)"
+                  >
+                    <Maximize2 size={11} />
+                    OBS Stage
+                  </button>
+                  <button
+                    type="button"
+                    className="ns-viz-pill"
+                    onClick={() => setVisualizerDeckOpen((open) => !open)}
+                    title={visualizerDeckOpen ? 'Collapse Visualizer' : 'Expand Visualizer'}
+                  >
+                    {visualizerDeckOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <StageOverlay
+              stageMode={stageMode}
+              hudVisible={stageHudVisible}
+              codeVisible={stageCodeVisible}
+              visuals={visuals}
+              bpm={displayBpm}
+              isPlaying={engineState.started}
+              vocalsReady={vocalsReady}
+              neuroStatus={neuroStatus}
+              characterName={characterName}
+              layers={layers}
+              telemetry={telemetry}
+              toasts={actionToasts}
+              onUpdateVisuals={handleUpdateVisuals}
+              onToggleCodeVisible={() => setStageCodeVisible((v) => !v)}
+              onToggleHudVisible={() => setStageHudVisible((v) => !v)}
+              onExitStage={() => setStageMode(false)}
+              onPlay={handleEvaluate}
+              onStop={handleStop}
+              onPanicMute={handlePanicMute}
+              onToggleLayerMute={handleToggleLayerMute}
+              onToggleLayerSolo={handleToggleLayerSolo}
+            />
+          </div>
+
           <EditorPane
             editorHostRef={editorHostRef}
             filename={activePattern.filename}
@@ -466,6 +718,8 @@ export function App() {
         characterName={characterName}
         lastNeuroAction={lastNeuroAction}
         vocalsReady={vocalsReady}
+        vocalHealth={vocalHealth}
+        onDownloadVocalModels={handleDownloadVocalModels}
       />
 
       {showArmOverlay && (

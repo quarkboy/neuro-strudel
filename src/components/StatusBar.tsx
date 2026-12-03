@@ -1,6 +1,7 @@
-import { Activity, Cpu, Mic, Radio, ShieldCheck, Volume2 } from 'lucide-react';
+import { Activity, Cpu, Download, Mic, Radio, ShieldCheck, Volume2 } from 'lucide-react';
 import type { ActionExecutedEvent, NeuroConnectionStatus } from '../neuro/client';
 import type { SamplePackStatus } from '../strudel/engine';
+import type { NeuroSynthHealth } from '../strudel/neuroSynthClient';
 import type { MusicalTelemetry } from '../strudel/telemetry';
 
 interface StatusBarProps {
@@ -13,6 +14,8 @@ interface StatusBarProps {
   characterName: string | null;
   lastNeuroAction: ActionExecutedEvent | null;
   vocalsReady?: boolean;
+  vocalHealth?: NeuroSynthHealth | null;
+  onDownloadVocalModels?: () => void;
 }
 
 export function StatusBar({
@@ -25,6 +28,8 @@ export function StatusBar({
   characterName,
   lastNeuroAction,
   vocalsReady = false,
+  vocalHealth = null,
+  onDownloadVocalModels,
 }: StatusBarProps) {
   const sdkLabel =
     neuroStatus === 'connected'
@@ -32,6 +37,14 @@ export function StatusBar({
         ? `CONNECTED (${characterName})`
         : 'CONNECTED'
       : neuroStatus.toUpperCase();
+
+  const modelsReady = Boolean(vocalHealth ? vocalHealth.models_ready ?? vocalHealth.status === 'ok' : vocalsReady);
+  const dlState = vocalHealth?.download?.state;
+  const dlProgress = vocalHealth?.download?.progress ?? 0;
+  const isDownloading = dlState === 'downloading' || dlState === 'extracting';
+  const isGpuProvider =
+    vocalHealth?.provider === 'CUDAExecutionProvider' ||
+    vocalHealth?.provider === 'DmlExecutionProvider';
 
   return (
     <footer className="ns-statusbar">
@@ -63,13 +76,45 @@ export function StatusBar({
           SOUNDS: {samplePackStatus.loadedSoundCount}
         </span>
 
-        <span
-          className={`ns-status-item ${vocalsReady ? 'is-cyan' : 'is-muted'}`}
-          title={vocalsReady ? 'NeuroSynth DiffSinger GPU sidecar online' : 'Start vocal sidecar with: npm run vocals'}
-        >
-          <Mic size={12} />
-          VOCALS: {vocalsReady ? 'GPU READY' : 'OFFLINE'}
-        </span>
+        {modelsReady ? (
+          <span
+            className="ns-status-item is-cyan"
+            title={`NeuroSynth DiffSinger ready (${vocalHealth?.provider ?? 'local'})`}
+          >
+            <Mic size={12} />
+            VOCALS: {vocalHealth ? (isGpuProvider ? 'GPU READY' : 'CPU READY') : 'GPU READY'}
+          </span>
+        ) : isDownloading ? (
+          <span
+            className="ns-status-item is-gold"
+            title={vocalHealth?.download?.stage || 'Downloading NeuroSynth models...'}
+          >
+            <Download size={12} />
+            VOCALS: DL {dlProgress}%
+          </span>
+        ) : vocalHealth ? (
+          <button
+            type="button"
+            className="ns-status-item ns-status-action-btn is-gold"
+            onClick={onDownloadVocalModels}
+            title={
+              dlState === 'error'
+                ? `Download failed (${vocalHealth.download?.error ?? 'error'}) — click to retry (~275 MB)`
+                : 'Click to download NeuroSynth DiffSinger + OpenVPI vocoder weights (~275 MB)'
+            }
+          >
+            <Download size={12} />
+            VOCALS: {dlState === 'error' ? 'RETRY MODELS' : 'GET MODELS'}
+          </button>
+        ) : (
+          <span
+            className="ns-status-item is-muted"
+            title="Start vocal sidecar with: npm run vocals"
+          >
+            <Mic size={12} />
+            VOCALS: OFFLINE
+          </span>
+        )}
       </div>
 
       <div className="ns-status-group">
