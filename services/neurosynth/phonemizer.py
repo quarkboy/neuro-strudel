@@ -124,6 +124,35 @@ from .paths import resolve_nltk_data_dirs
 _G2P_INSTANCE = None
 
 
+def _noop_typechecked(target=None, *_args, **_kwargs):
+    if target is None:
+        return lambda fn: fn
+    return target
+
+
+def _disable_typeguard_for_frozen() -> None:
+    """Prevent inflect's @typechecked decorator from calling inspect.getsource() in frozen builds."""
+    try:
+        import typeguard
+        import typeguard._decorators as tg_dec
+
+        typeguard.typechecked = _noop_typechecked  # type: ignore[assignment]
+        tg_dec.typechecked = _noop_typechecked  # type: ignore[assignment]
+
+        orig_instrument = getattr(tg_dec, "instrument", None)
+        if callable(orig_instrument) and not getattr(orig_instrument, "_neuro_safe", False):
+            def _safe_instrument(f):
+                try:
+                    return orig_instrument(f)
+                except OSError:
+                    return "source code unavailable"
+
+            _safe_instrument._neuro_safe = True  # type: ignore[attr-defined]
+            tg_dec.instrument = _safe_instrument  # type: ignore[assignment]
+    except ImportError:
+        pass
+
+
 def _ensure_nltk_data_path() -> None:
     nltk_dirs = [str(p) for p in resolve_nltk_data_dirs()]
     if nltk_dirs:
@@ -133,11 +162,20 @@ def _ensure_nltk_data_path() -> None:
             if entry not in merged:
                 merged.append(entry)
         os.environ["NLTK_DATA"] = os.pathsep.join(merged)
+        try:
+            import nltk
+
+            for entry in reversed(merged):
+                if entry not in nltk.data.path:
+                    nltk.data.path.insert(0, entry)
+        except ImportError:
+            pass
 
 
 def _get_g2p():
     global _G2P_INSTANCE
     if _G2P_INSTANCE is None:
+        _disable_typeguard_for_frozen()
         _ensure_nltk_data_path()
         from g2p_en import G2p
 

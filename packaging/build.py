@@ -69,9 +69,11 @@ def main() -> int:
         print(f"ERROR: Expected executable missing at {exe_path}", file=sys.stderr)
         return 1
 
-    # Smoke test frozen executable
+    # Smoke test frozen executable (including g2p_en/inflect, nltk_data, onnxruntime, soundfile, dist)
     smoke = subprocess.run([str(exe_path), "--version"], capture_output=True, text=True, check=True)
     print("Smoke test:", smoke.stdout.strip())
+    self_test = subprocess.run([str(exe_path), "--self-test"], capture_output=True, text=True, check=True)
+    print(self_test.stdout.strip())
 
     # Copy LICENSE & README into release folder root
     for doc_name in ("LICENSE", "README.md"):

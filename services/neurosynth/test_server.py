@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from services.neurosynth import launcher, models_manager, paths, server
+from services.neurosynth import launcher, models_manager, paths, phonemizer, server
 
 
 class NeuroSynthServerTests(unittest.TestCase):
@@ -79,9 +79,14 @@ class NeuroSynthServerTests(unittest.TestCase):
                     self.assertEqual(root_resp.status_code, 200)
                     self.assertIn("Neuro-Strudel OK", root_resp.text)
 
-    def test_launcher_version_flag(self) -> None:
-        code = launcher.main(["--version"])
-        self.assertEqual(code, 0)
+    def test_launcher_version_and_self_test(self) -> None:
+        self.assertEqual(launcher.main(["--version"]), 0)
+        self.assertEqual(launcher.main(["--self-test"]), 0)
+
+        phonemizer._disable_typeguard_for_frozen()
+        g2p = phonemizer._get_g2p()
+        phs = g2p("hello")
+        self.assertTrue(len(phs) > 0)
 
 
 if __name__ == "__main__":
