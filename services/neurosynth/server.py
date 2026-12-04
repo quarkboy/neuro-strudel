@@ -85,7 +85,7 @@ def create_app() -> FastAPI:
         try_get_engine()
         yield
 
-    application = FastAPI(title="Neuro-Strudel Studio Server", version="0.1.0", lifespan=lifespan)
+    application = FastAPI(title="Neuro-Strudel Studio Server", version="0.1.2", lifespan=lifespan)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

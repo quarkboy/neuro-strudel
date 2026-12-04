@@ -60,7 +60,7 @@ def _download_file(
     progress_cb: Optional[Callable[[int, int], None]] = None,
 ) -> None:
     dest_path.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "neuro-strudel/0.1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "neuro-strudel/0.1.2"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         total_raw = resp.headers.get("Content-Length")
         total = int(total_raw) if total_raw and total_raw.isdigit() else 0

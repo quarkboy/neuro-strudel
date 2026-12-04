@@ -20,7 +20,7 @@ from services.neurosynth.paths import (
 from services.neurosynth.phonemizer import _disable_typeguard_for_frozen, _get_g2p
 from services.neurosynth.server import create_app
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.1.2"
 
 
 def _run_self_test() -> int:
