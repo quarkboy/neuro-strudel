@@ -18,6 +18,7 @@ from .phonemizer import (
     HOP_SIZE,
     SAMPLE_RATE,
     NeuroSynthPhonemizer,
+    compute_word_dur_from_ph_dur,
     fit_phoneme_durations,
 )
 
@@ -173,7 +174,7 @@ class NeuroSynthEngine:
     ) -> str:
         payload = json.dumps(
             {
-                "v": 1,
+                "v": 3,
                 "lyrics": lyrics.strip(),
                 "notes": notes.strip(),
                 "durations": durations.strip(),
@@ -198,7 +199,7 @@ class NeuroSynthEngine:
         cycles: Optional[int] = None,
         expressiveness: float = 1.0,
         gender: float = 0.0,
-        steps: int = 8,
+        steps: int = 12,
     ) -> RenderResult:
         """Synthesize a BPM-locked vocal phrase, using disk cache when identical."""
         steps = max(2, min(50, int(steps)))
@@ -272,7 +273,7 @@ class NeuroSynthEngine:
                 },
             )
 
-            # 2. Duration predictor + exact beat-frame fitting
+            # 2. Duration predictor + OpenUtau proportional vowel-anchored alignment
             (ph_dur_pred,) = self.dur_sess.run(
                 ["ph_dur_pred"],
                 {
@@ -286,13 +287,29 @@ class NeuroSynthEngine:
                 word_div=prep.word_div,
                 word_dur=prep.word_dur,
                 word_is_vowel=prep.word_is_vowel,
+                head_frames=prep.head_frames,
+                tail_frames=prep.tail_frames,
             )
             n_frames = int(np.sum(ph_dur))
+
+            # Second linguistic pass with exact post-duration word_dur for pitch/variance predictors
+            final_word_dur = compute_word_dur_from_ph_dur(prep.word_div, ph_dur)
+            if not np.array_equal(final_word_dur, prep.word_dur):
+                encoder_out, x_masks = self.linguistic_sess.run(
+                    ["encoder_out", "x_masks"],
+                    {
+                        "tokens": prep.tokens,
+                        "languages": prep.languages,
+                        "word_div": prep.word_div,
+                        "word_dur": final_word_dur,
+                    },
+                )
 
             # 3. Pitch contour diffusion
             init_pitch = np.full((1, n_frames), 60.0, dtype=np.float32)
             expr_curve = np.full((1, n_frames), expressiveness, dtype=np.float32)
             retake_pitch = np.ones((1, n_frames), dtype=bool)
+            aux_steps_scalar = np.array(min(steps, 8), dtype=np.int64)
             steps_scalar = np.array(steps, dtype=np.int64)
 
             (pitch_pred,) = self.pitch_sess.run(
@@ -306,7 +323,7 @@ class NeuroSynthEngine:
                     "pitch": init_pitch,
                     "expr": expr_curve,
                     "retake": retake_pitch,
-                    "steps": steps_scalar,
+                    "steps": aux_steps_scalar,
                 },
             )
 
@@ -323,9 +340,14 @@ class NeuroSynthEngine:
                     "voicing": zeros_f,
                     "tension": zeros_f,
                     "retake": retake_var,
-                    "steps": steps_scalar,
+                    "steps": aux_steps_scalar,
                 },
             )
+
+            # Clamp variance curves to OpenUtau DiffSinger acoustic bounds
+            breathiness_clamped = np.clip(breathiness_pred.astype(np.float32), -96.0, 0.0)
+            voicing_clamped = np.clip(voicing_pred.astype(np.float32), -96.0, 0.0)
+            tension_clamped = np.clip(tension_pred.astype(np.float32), -10.0, 10.0)
 
             # 5. Acoustic mel diffusion
             f0_hz = (440.0 * np.power(2.0, (pitch_pred.astype(np.float32) - 69.0) / 12.0)).astype(np.float32)
@@ -340,9 +362,9 @@ class NeuroSynthEngine:
                     "languages": prep.languages,
                     "durations": ph_dur,
                     "f0": f0_hz,
-                    "breathiness": breathiness_pred.astype(np.float32),
-                    "voicing": voicing_pred.astype(np.float32),
-                    "tension": tension_pred.astype(np.float32),
+                    "breathiness": breathiness_clamped,
+                    "voicing": voicing_clamped,
+                    "tension": tension_clamped,
                     "gender": gender_curve,
                     "velocity": velocity_curve,
                     "depth": depth_scalar,

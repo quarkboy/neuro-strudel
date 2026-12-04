@@ -35,7 +35,7 @@ class RenderRequest(BaseModel):
     cycles: Optional[int] = Field(default=None, ge=1, le=32)
     expressiveness: float = Field(default=1.0, ge=0.0, le=1.5)
     gender: float = Field(default=0.0, ge=-1.0, le=1.0)
-    steps: int = Field(default=8, ge=2, le=50)
+    steps: int = Field(default=12, ge=2, le=50)
 
 
 class RenderResponse(BaseModel):

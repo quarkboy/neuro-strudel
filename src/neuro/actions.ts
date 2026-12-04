@@ -532,7 +532,7 @@ export function createStudioActions(deps: StudioActionDependencies): RegisteredA
             lyrics: {
               type: 'string',
               description:
-                'Space-separated syllables or words to sing (e.g. "hel lo chat ~ let\'s make some funk"). Use ~ for rests and - for held melismas.',
+                'Space-separated words/syllables to sing. Use hyphens or + for multi-note words so pronunciation stays natural (e.g. "hel-lo chat ~ let\'s make some funk" or "hello + chat"). Use ~ for rests and - for melismas.',
             },
             notes: {
               type: 'string',
